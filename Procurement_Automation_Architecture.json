@@ -1,0 +1,1649 @@
+{
+  "name": "Northshore Enterprise Procurement Intake 1.5 Finalisation",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "370f763a-59fe-4880-bd8d-5adbb7fcb3b9",
+        "formTitle": "Northshore Enterprise Procurement Intake",
+        "formDescription": "Upload supplier quotation PDF for automated multi-agent analysis and ERP routing.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "supplier_quote",
+              "fieldType": "file",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "300dbb05-3e0d-4873-81a0-3d72f63f0306",
+      "name": "Form Trigger",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2,
+      "position": [
+        -17984,
+        4192
+      ],
+      "webhookId": "370f763a-59fe-4880-bd8d-5adbb7fcb3b9"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "supplier_quote",
+        "options": {}
+      },
+      "id": "6a6407e2-f2e6-4fcd-9a81-06c32695429f",
+      "name": "PDF Extraction",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -17760,
+        4192
+      ]
+    },
+    {
+      "parameters": {
+        "model": "llama-3.1-8b-instant",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "0eb07264-1eae-4674-88ed-38a823ce3b10",
+      "name": "Groq Llama 3",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -15568,
+        4864
+      ],
+      "credentials": {
+        "groqApi": {
+          "id": "LydPZTbcmaRgVMCY",
+          "name": "Groq API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Extract structured quotation metrics from the raw text below. \n\nCRITICAL INSTRUCTION FOR PROJECT NAME:\n- Match the \"project_name\" exactly to standard enterprise project names (e.g., \"London Commercial Tower\", \"Edinburgh University Renovation\", \"Bristol Office Development\"). \n- Do NOT append extraneous words like \"Payment\", \"Invoice\", or extra descriptors to the project name. \n- If no project is mentioned, default to 'UNKNOWN_PROJECT'.\n\nText:\n{{ $json.text }}\n\nReturn ONLY valid, raw JSON matching this schema:\n{\n  \"supplier_name\": \"string\",\n  \"quote_number\": \"string\",\n  \"quote_date\": \"YYYY-MM-DD\",\n  \"project_name\": \"string\",\n  \"items\": [{\"description\": \"string\", \"quantity\": 0, \"unit_price\": 0}],\n  \"total_cost\": 0,\n  \"vat\": 0,\n  \"payment_terms\": \"string\",\n  \"delivery_date\": \"YYYY-MM-DD\"\n}"
+      },
+      "id": "a5426b54-8133-45f8-b06e-143a9b525d8a",
+      "name": "Quote Extraction AI",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        -17536,
+        4192
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $input.first().json.text || '';\n\nconst codeBlockMatches = [...text.matchAll(/```(?:json)?\\s*([\\s\\S]*?)\\s*```/g)];\nlet jsonString = '';\n\nif (codeBlockMatches.length > 0) {\n  jsonString = codeBlockMatches[codeBlockMatches.length - 1][1].trim();\n} else {\n  const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n  jsonString = jsonMatch ? jsonMatch[0] : '{}';\n}\n\ntry {\n  const parsed = JSON.parse(jsonString);\n  return [{ json: parsed }];\n} catch (e) {\n  return [{ json: { error: 'Failed to parse JSON', rawText: text } }];\n}"
+      },
+      "id": "ee9e46aa-d5f7-4e0d-9459-79964a2b0a86",
+      "name": "Parse Quote JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -17184,
+        4192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.error }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "1e56a3ff-914d-4b61-88d0-a4a9119bead7",
+      "name": "Check Quote Parse Error",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -16960,
+        4192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.supplier_name }}",
+              "operation": "isNotEmpty"
+            }
+          ],
+          "number": [
+            {
+              "value1": "={{ $json.total_cost }}",
+              "operation": "larger"
+            }
+          ]
+        }
+      },
+      "id": "7876283f-844b-4192-9716-c9f78a6ee244",
+      "name": "Validate Required Fields",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -16736,
+        4128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details) VALUES (NOW(), 'QUOTE_RECEIVED', 'IntakeAgent', 'Valid quotation extracted successfully.');",
+        "options": {}
+      },
+      "id": "45d10d1d-ee99-4a5b-b1ea-aee64e9586ad",
+      "name": "Log Quote Received",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -16512,
+        3936
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id AS supplier_id, contact_email, preferred_supplier, credit_rating, payment_terms_days, average_lead_time_days \nFROM suppliers \nWHERE LOWER(company_name) = LOWER('{{ $('Parse Quote JSON').first().json.supplier_name }}');",
+        "options": {}
+      },
+      "id": "d81e9027-c481-48f7-9cd1-a34374040bdc",
+      "name": "Supplier DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -16288,
+        3520
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT total_cost_gbp, purchase_date, unit_price_gbp FROM purchase_history WHERE supplier_id = (SELECT id FROM suppliers WHERE LOWER(company_name) = LOWER('{{ $('Parse Quote JSON').first().json.supplier_name }}')) ORDER BY purchase_date DESC LIMIT 10;",
+        "options": {}
+      },
+      "id": "451bdc2a-1466-4412-a572-34cb86ee2264",
+      "name": "History DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -16288,
+        3712
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT policy_name, rule_description, severity FROM procurement_policies WHERE active = true;",
+        "options": {}
+      },
+      "id": "0efc6d59-e624-43ba-b944-e10c15794e84",
+      "name": "Policy DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -16288,
+        3904
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id AS project_id, project_name, remaining_budget \nFROM projects \nWHERE LOWER(project_name) = LOWER('{{ $('Parse Quote JSON').first().json.project_name }}') \nLIMIT 1;",
+        "options": {}
+      },
+      "id": "fe3ecda3-ed10-4f20-b983-f14e432f629c",
+      "name": "Budget DB",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -16288,
+        4096
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "numberInputs": 4,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -16064,
+        3824
+      ],
+      "id": "4c0caa03-c722-4f69-8dc2-98867470f064",
+      "name": "Merge DBs"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $('Supplier DB').first()?.json?.error || $('History DB').first()?.json?.error || $('Policy DB').first()?.json?.error || $('Budget DB').first()?.json?.error }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "ca0710d8-db4f-40e8-af0d-bb7a2839d3ee",
+      "name": "Check DB Errors",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -15840,
+        3856
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details, execution_id) VALUES (NOW(), 'DATABASE_ERROR', 'DatabaseEngine', 'Critical database connection or execution failure encountered. ' || '{{ $json.error }}', '{{ $execution.id }}');",
+        "options": {}
+      },
+      "id": "78191a19-8b9c-415f-be07-71867c4cf93e",
+      "name": "Log Critical DB Error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -15616,
+        4080
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO manual_review_queue (workflow_id, source_workflow, error_message, updated_at) VALUES ('{{ $execution.id }}', 'DatabaseEngine', 'Database lookup failure: {{ $json.error }}', NOW());",
+        "options": {}
+      },
+      "id": "19a76157-167f-41a0-ad16-fe30ff328484",
+      "name": "Queue Failed DB Query",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -15392,
+        4224
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "=🚨 *CRITICAL DATABASE ERROR* 🚨\nExecution ID: {{ $execution.id }}\nError: {{ $json.error }}",
+        "otherOptions": {}
+      },
+      "id": "9382d736-16b6-42b9-959b-326b5cdc5844",
+      "name": "Slack: DB Crash Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -15168,
+        4224
+      ],
+      "webhookId": "0e4f321d-dd24-4e39-9b7c-096bf564231e",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "errorMessage": "Critical Database Error Encountered"
+      },
+      "id": "95a176ca-bf9d-4993-995d-0ba465d36269",
+      "name": "Stop and Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        -14944,
+        4224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n json:{\n   quote: $('Parse Quote JSON').first()?.json || {},\n   supplier: $('Supplier DB').all().map(x=>x.json),\n   history: $('History DB').all().map(x=>x.json),\n   policies: $('Policy DB').all().map(x=>x.json),\n   budget: $('Budget DB').all().map(x=>x.json)\n }\n}]"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -15616,
+        3744
+      ],
+      "id": "65b77e2b-3475-477c-93d8-049d0b935343",
+      "name": "Aggregate DB Payloads"
+    },
+    {
+      "parameters": {
+        "jsCode": "const quote = $('Parse Quote JSON').first()?.json || {};\nconst supplier = $('Supplier DB').first()?.json || {};\nconst history = $('History DB').all().map(item => item.json);\nconst policies = $('Policy DB').all().map(item => item.json);\nconst budget = $('Budget DB').first()?.json || { remaining_budget: 0 };\n\nconst totalCost = Number(quote.total_cost || 0);\nconst remainingBudget = Number(budget.remaining_budget || 0);\nconst isPreferred = supplier.preferred_supplier === true;\n\n// Dynamic Policy Mapping\nconst thresholdPolicy = policies.find(p => p.policy_name === 'APPROVAL_THRESHOLD');\nconst variancePolicy = policies.find(p => p.policy_name === 'PRICE_VARIANCE_MULT');\nconst maxThreshold = thresholdPolicy ? Number(thresholdPolicy.rule_description) : 5000;\nconst varianceLimit = variancePolicy ? Number(variancePolicy.rule_description) : 1.15;\n\nlet score = 0;\nlet thresholdFlags = [];\nlet hardViolations = [];\nlet mandatory = false;\n\nif (totalCost > maxThreshold) {\n  thresholdFlags.push(`Cost exceeds £${maxThreshold} standard approval threshold`);\n  mandatory = true;\n  score += 20;\n}\n\nif (!isPreferred) {\n  hardViolations.push('Supplier is not on preferred list');\n  score += 30;\n  if (totalCost > maxThreshold) mandatory = true;\n}\n\nif (history.length > 0) {\n  let sum = 0;\n  let count = 0;\n  history.forEach(h => {\n    const val = Number(h.total_cost_gbp || h.total_cost || 0);\n    if (val > 0) {\n      sum += val;\n      count++;\n    }\n  });\n  if (count > 0) {\n    let avg = sum / count;\n    if (totalCost > (avg * varianceLimit)) {\n      hardViolations.push(`Price is >${Math.round((varianceLimit - 1) * 100)}% above historical average`);\n      score += 25;\n      mandatory = true;\n    }\n  }\n}\n\nconst budgetExceeded = remainingBudget > 0 && totalCost > remainingBudget;\nif (budgetExceeded) {\n  hardViolations.push('Insufficient remaining budget (Budget Exceeded)');\n  score += 40;\n  mandatory = true;\n}\n\nlet allFlags = [...thresholdFlags, ...hardViolations];\n\nlet confidence = 95;\nlet recommendation = \"Auto-Approve\";\nlet routingDecision = \"AUTO_APPROVE\";\n\nif (hardViolations.length > 0) {\n  confidence = 50; \n  recommendation = \"Manual Review Required\";\n  routingDecision = \"MANUAL_REVIEW\";\n} \nelse if (thresholdFlags.length > 0) {\n  confidence = 85; \n  recommendation = \"Human Approval Required\";\n  routingDecision = \"HUMAN_APPROVAL\";\n}\n\nreturn {\n  json: {\n    quote_data: quote,\n    supplier_data: {\n      ...supplier,\n      is_preferred_verified: isPreferred\n    },\n    purchase_history: history,\n    budget: {\n      ...budget,\n      remaining_budget_numeric: remainingBudget,\n      budget_exceeded: budgetExceeded\n    },\n    rules_engine_results: {\n      risk_score: Math.min(score, 100),\n      rules_engine_score: Math.min(score, 100),\n      mandatory_approval: mandatory ? 'Yes' : 'No',\n      rule_flags: allFlags,\n      threshold_flags: thresholdFlags,\n      hard_violations: hardViolations,\n      has_violations: allFlags.length > 0,\n      confidence: confidence,\n      recommendation: recommendation,\n      routing_decision: routingDecision\n    }\n  }\n};"
+      },
+      "id": "b60acbea-d877-4e70-b99a-a6111b5d116d",
+      "name": "Rules Engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -15392,
+        3744
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an enterprise procurement analyst. Review the deterministic rules engine evaluation below. \nYour sole job is to output the final JSON structure using the pre-calculated values provided in the data, and write a concise, professional reasoning explanation. \n\nCRITICAL: Do NOT alter the pre-calculated risk score, confidence score, recommendation, or routing decision. Mirror them exactly as provided from the rules_engine_results.\n\nContext Data:\n{{ JSON.stringify($json) }}\n\nOutput strict JSON format matching this exact schema:\n{\n  \"risk_score\": 0,\n  \"recommendation\": \"string\",\n  \"approval_required\": \"string\",\n  \"policy_violations\": [\"string\"],\n  \"reasoning\": [\"string\"],\n  \"confidence\": 0,\n  \"routing_decision\": \"string\"\n}"
+      },
+      "id": "d3b0d6a1-f60b-4633-86e6-3f44d1afb6b2",
+      "name": "Procurement Analyst AI",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        -15168,
+        3648
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "try {\n  const text = $input.first().json.text || '{}';\n  const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n  const cleanText = jsonMatch ? jsonMatch[0] : '{}';\n  const parsed = JSON.parse(cleanText);\n  \n  const rulesResults = $('Rules Engine').first()?.json?.rules_engine_results || {};\n  \n  parsed.risk_score = Number(rulesResults.risk_score) || 0;\n  parsed.confidence = Number(rulesResults.confidence) || 0;\n  parsed.recommendation = rulesResults.recommendation || parsed.recommendation || \"Manual Review Required\";\n  parsed.routing_decision = rulesResults.routing_decision || parsed.routing_decision || \"MANUAL_REVIEW\";\n  parsed.approval_required = rulesResults.mandatory_approval || parsed.approval_required || \"Yes\";\n  \n  if (rulesResults.rule_flags && rulesResults.rule_flags.length > 0) {\n    parsed.policy_violations = rulesResults.rule_flags;\n  }\n\n  return [{ json: parsed }];\n} catch (e) {\n  const rulesResults = $('Rules Engine').first()?.json?.rules_engine_results || {};\n  return [{ \n    json: { \n      error: 'Failed to parse AI output', \n      risk_score: rulesResults.risk_score || 0,\n      confidence: rulesResults.confidence || 0,\n      recommendation: rulesResults.recommendation || \"Manual Review Required\",\n      routing_decision: rulesResults.routing_decision || \"MANUAL_REVIEW\",\n      approval_required: rulesResults.mandatory_approval || \"Yes\",\n      policy_violations: rulesResults.rule_flags || [],\n      reasoning: [e.message] \n    } \n  }];\n}"
+      },
+      "id": "0656f9be-fb74-4a83-a1d4-8c2253e2410f",
+      "name": "Parse Analyst JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -14816,
+        3744
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.error }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "26491ff2-1dc6-47ae-897c-ac49932cec0b",
+      "name": "Check Analyst Parse Error",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -14592,
+        3744
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details) VALUES (NOW(), 'ANALYSIS_COMPLETED', 'AnalystAgent', 'AI evaluation and rules engine logic complete.');",
+        "options": {}
+      },
+      "id": "824c0cc1-1fa1-40c5-aa01-ff6b94b35db4",
+      "name": "Log Analysis Completed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -14368,
+        3648
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details, execution_id) VALUES (NOW(), 'MANUAL_REVIEW_DIVERSION', 'RoutingEngine', 'Quote diverted due to: ' || '{{ $(\"Parse Analyst JSON\").first()?.json?.policy_violations?.join(\", \") || \"Low Confidence\" }}' || '. Confidence Score: ' || '{{ $(\"Parse Analyst JSON\").first()?.json?.confidence }}', '{{ $execution.id }}');",
+        "options": {}
+      },
+      "id": "c8ad831e-09f8-4630-8e1e-f1073ecab786",
+      "name": "Log Diversion Audit",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -13696,
+        4288
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details) VALUES (NOW(), 'APPROVAL_REQUESTED', 'ApprovalEngine', 'Human in the loop approval workflow triggered.');",
+        "options": {}
+      },
+      "id": "ca4602eb-246a-4ccb-8341-aafe5da0b230",
+      "name": "Log Approval Requested",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -13696,
+        3696
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "==🤖 *AI Procurement Alert*\n\n*Supplier:* {{ $('Parse Quote JSON').first().json.supplier_name }}\n*Quote Amount:* £{{ $('Parse Quote JSON').first().json.total_cost }}\n*Risk Score:* {{ $('Parse Analyst JSON').first().json.risk_score }}/100\n*Recommendation:* {{ $('Parse Analyst JSON').first().json.recommendation }}\n*Violations:* {{ $('Parse Analyst JSON').first().json.policy_violations?.join(', ') || 'None' }}\n*Reasoning:* {{ $('Parse Analyst JSON').first().json.reasoning?.join(' | ') || 'N/A' }}\n\n*Action Required:*\n<{{ $execution.resumeUrl }}&action=approve|Approve>  |  <{{ $execution.resumeUrl }}&action=reject|Reject>  |  <{{ $execution.resumeUrl }}&action=changes|Request Changes>",
+        "otherOptions": {
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      },
+      "id": "52dffea6-f1dc-45e0-bf13-3b9ea030a5fe",
+      "name": "Slack Approval Request1",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -13472,
+        3696
+      ],
+      "webhookId": "f3dee76e-4ce5-4827-9516-dcfb261cf7d4",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "options": {}
+      },
+      "id": "6a063ed8-d140-41aa-9c66-7184a0bbfddf",
+      "name": "Wait For Human",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -13248,
+        3696
+      ],
+      "webhookId": "cb315352-19e0-47b2-bd54-fbcd5a774b78"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.query.action }}",
+                    "rightValue": "approve",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.query.action }}",
+                    "rightValue": "reject",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.query.action }}",
+                    "rightValue": "changes",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "80cd552e-b267-46f3-9e0d-2c68c378a070",
+      "name": "Human Decision Router",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        -13024,
+        3680
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details, execution_id) VALUES (NOW(), 'HUMAN_DECISION', 'ApprovalEngine', 'Human decision recorded: {{ $json.query?.action }}', '{{ $execution.id }}');",
+        "options": {}
+      },
+      "id": "573c65b4-32e0-49c0-b118-849a0dab230c",
+      "name": "Log Human Decision: Approve",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -12800,
+        3536
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details, execution_id) VALUES (NOW(), 'HUMAN_DECISION', 'ApprovalEngine', 'Human decision recorded: {{ $json.query?.action }}', '{{ $execution.id }}');",
+        "options": {}
+      },
+      "id": "666a4519-f1ac-4bb1-9737-4b77f3e4185e",
+      "name": "Log Human Decision: Reject",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -12576,
+        3696
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details, execution_id) VALUES (NOW(), 'HUMAN_DECISION', 'ApprovalEngine', 'Human decision recorded: {{ $json.query?.action }}', '{{ $execution.id }}');",
+        "options": {}
+      },
+      "id": "82d55c75-805b-4ceb-963c-7d3fc539f260",
+      "name": "Log Human Decision: Changes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -12576,
+        3888
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const quote = $('Parse Quote JSON').first()?.json || {};\nconst supplierName = quote.supplier_name || 'Unknown Supplier';\nconst totalCost = quote.total_cost || 0;\n\ntry {\n  if (!supplierName || supplierName === 'Unknown Supplier') {\n      throw new Error(\"Missing critical supplier data for ERP integration\");\n  }\n\n  const mockPoId = `PO-${Math.floor(100000 + Math.random() * 900000)}`;\n\n  return [{\n    json: {\n      success: true,\n      purchase_order_id: mockPoId,\n      supplier: supplierName,\n      amount: totalCost,\n      status: \"APPROVED\",\n      created_at: new Date().toISOString(),\n      message: \"Purchase order successfully created in mock ERP system.\"\n    }\n  }];\n} catch (error) {\n  return [{\n      json: {\n          success: false,\n          error: error.message\n      }\n  }];\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -12576,
+        3456
+      ],
+      "id": "02a60e39-285b-4913-ba4c-f2ac48f5d94a",
+      "name": "Create ERP Purchase Order",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.success }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "d018e4c2-261c-4892-9ebc-e3cf692a6097",
+      "name": "Check ERP Success",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -12352,
+        3456
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO audit_logs (timestamp, event_type, system_component, details) VALUES (NOW(), 'ERP_FAILURE', 'MockERP', 'ERP simulated failure: ' || '{{ $json.error }}');",
+        "options": {}
+      },
+      "id": "3f638b0d-279a-4760-916f-4c12a0286dc3",
+      "name": "Log ERP Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -12128,
+        3296
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO manual_review_queue (workflow_id, source_workflow, error_message, updated_at) VALUES ('{{ $execution.id }}', 'MockERP', 'ERP Sync Failed: {{ $json.error }}', NOW());",
+        "options": {}
+      },
+      "id": "d60f806a-8436-49cd-8a62-4a83460681f9",
+      "name": "Queue ERP Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -11904,
+        3296
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "=🚨 *ERP Sync Failed* 🚨\nError: {{ $json.error }}",
+        "otherOptions": {}
+      },
+      "id": "6279238b-1289-49e9-a0d4-a8ae62ef2a49",
+      "name": "Slack: ERP Error",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -11680,
+        3296
+      ],
+      "webhookId": "2b427841-3518-4233-be72-bde9ed096a8a",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "errorMessage": "Mock ERP simulation failed after retries."
+      },
+      "id": "2447d255-ca22-4e22-a77f-116455078ddf",
+      "name": "Stop: ERP Failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        -10624,
+        3088
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "=✅ *Procurement Approved*\\n\\nPurchase Order created in ERP for {{ $('Parse Quote JSON').first().json.supplier_name }} (£{{ $('Parse Quote JSON').first().json.total_cost }}).",
+        "otherOptions": {}
+      },
+      "id": "7328d020-f390-4742-9d46-1ad8f5a74360",
+      "name": "Slack: Approved",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -12128,
+        3456
+      ],
+      "webhookId": "adab9dc5-cc01-4566-99ee-5db360afd2e6",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "=🚫 *Procurement Rejected*\\n\\nQuote for {{ $('Parse Quote JSON').first().json.supplier_name }} has been rejected.",
+        "otherOptions": {}
+      },
+      "id": "4635f255-c275-40b7-a014-1c6952e26f93",
+      "name": "Slack: Rejected",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -12352,
+        3696
+      ],
+      "webhookId": "df301fca-b8d2-4364-bbcb-fe9ed382e010",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "=⚠️ *Changes Requested*\\n\\nChanges requested for quote from {{ $('Parse Quote JSON').first().json.supplier_name }}. Supplier has been notified to submit a revised quotation.",
+        "otherOptions": {}
+      },
+      "id": "bc61939c-2bde-4680-9639-bd5053a44b13",
+      "name": "Slack: Changes Requested",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -12352,
+        3888
+      ],
+      "webhookId": "db2f237e-e4f4-4c70-8919-5db65b1d6232",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO manual_review_queue (\n    status, reason, supplier_id, supplier_name, quote_number, amount, confidence, \n    risk_score, workflow_id, source_workflow, policy_violations, \n    rule_flags, error_message, updated_at, raw_data_json\n) VALUES (\n    'PENDING', \n    '{{ $json.error ? $json.error : \"Failed System Validation or Confidence Check\" }}', \n    {{ $(\"Rules Engine\").first()?.json?.supplier_data?.supplier_id || 'NULL' }}, \n    '{{ $(\"Parse Quote JSON\").first()?.json?.supplier_name || \"Unknown\" }}', \n    '{{ $(\"Parse Quote JSON\").first()?.json?.quote_number || \"N/A\" }}', \n    {{ $(\"Parse Quote JSON\").first()?.json?.total_cost || 0 }}, \n    {{ $(\"Parse Analyst JSON\").first()?.json?.confidence || 0 }},\n    {{ $(\"Parse Analyst JSON\").first()?.json?.risk_score || 0 }},\n    '{{ $execution.id }}',\n    'IntakeWorkflow',\n    '{{ JSON.stringify($(\"Parse Analyst JSON\").first()?.json?.policy_violations || []) }}'::jsonb,\n    '{{ JSON.stringify($(\"Rules Engine\").first()?.json?.rules_engine_results?.rule_flags || []) }}'::jsonb,\n    '{{ $json.error ? $json.error : \"Failed System Validation or Confidence Check\" }}',\n    NOW(),\n    '{{ JSON.stringify($(\"Parse Quote JSON\").first()?.json || {}) }}'::jsonb\n);",
+        "options": {}
+      },
+      "id": "491915b5-4171-4a46-88d9-64e63aec6a87",
+      "name": "Insert Manual Review Queue",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -13472,
+        4288
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO procurement_decisions (\n    execution_id, quote_number, supplier_id, supplier_name, project_id, project_name, total_cost, \n    risk_score, confidence_score, workflow_status, \n    approval_timestamp, remaining_project_budget,\n    workflow_id, source_workflow, decision,\n    routing_decision, policy_violations, rule_flags, updated_at\n) VALUES (\n    '{{ $execution.id }}',\n    '{{ $(\"Parse Quote JSON\").first()?.json?.quote_number || \"N/A\" }}',\n    {{ $(\"Rules Engine\").first()?.json?.supplier_data?.supplier_id || 'NULL' }},\n    '{{ $(\"Parse Quote JSON\").first()?.json?.supplier_name || \"Unknown\" }}',\n    {{ $(\"Rules Engine\").first()?.json?.budget?.project_id || 'NULL' }},\n    '{{ $(\"Parse Quote JSON\").first()?.json?.project_name || \"UNKNOWN_PROJECT\" }}',\n    {{ $(\"Parse Quote JSON\").first()?.json?.total_cost || 0 }},\n    {{ $(\"Parse Analyst JSON\").first()?.json?.risk_score || 0 }},\n    {{ $(\"Parse Analyst JSON\").first()?.json?.confidence || 0 }},\n    '{{ $json.query?.action ? $json.query.action.toUpperCase() : ($(\"Confidence Routing Engine\").first()?.json?.routing_decision || \"UNKNOWN\") }}',\n    NOW(),\n    {{ $(\"Rules Engine\").first()?.json?.budget?.remaining_budget_numeric || 0 }},\n    '{{ $execution.id }}',\n    'IntakeWorkflow',\n    '{{ $json.query?.action ? $json.query.action.toUpperCase() : \"APPROVED\" }}',\n    '{{ $(\"Confidence Routing Engine\").first()?.json?.routing_decision || \"UNKNOWN\" }}',\n    '{{ JSON.stringify($(\"Parse Analyst JSON\").first()?.json?.policy_violations || []) }}'::jsonb,\n    '{{ JSON.stringify($(\"Rules Engine\").first()?.json?.rules_engine_results?.rule_flags || []) }}'::jsonb,\n    NOW()\n);",
+        "options": {}
+      },
+      "id": "bbaa9d2b-abdc-4187-b251-017e6a21c55c",
+      "name": "Log Final Decision",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -11904,
+        3648
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "ApAIt1i1xmqShPxF",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BJWKBQ5JN",
+          "mode": "list",
+          "cachedResultName": "all-omni-procurement-example-project"
+        },
+        "text": "==⚠️ *Manual Review Required*\\\\n\\\\nQuote from *{{ $('Parse Quote JSON').first().json.supplier_name }}* (£{{ $('Parse Quote JSON').first().json.total_cost }}) has a confidence score of *{{ $('Parse Analyst JSON').first().json.confidence }}%* and has been moved to the manual review queue for administrative sign-off.",
+        "otherOptions": {}
+      },
+      "id": "8e5afc69-58e8-4ffb-ba85-9d729baf51d7",
+      "name": "Slack: Manual Review",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [
+        -13248,
+        4288
+      ],
+      "webhookId": "a3aac7b4-beab-46d3-95e2-3170a46afbdf",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "9cxDVxBnvCsd3eHZ",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const analysis = $('Parse Analyst JSON').first()?.json || {};\nconst confidence = Number(analysis.confidence) || 0;\n\nlet route = 'MANUAL_REVIEW';\n\nif (confidence > 90) {\n  route = 'AUTO_APPROVE';\n} else if (confidence >= 80 && confidence <= 90) {\n  route = 'HUMAN_APPROVAL';\n} else {\n  route = 'MANUAL_REVIEW';\n}\n\nreturn [{\n  json: {\n    ...analysis,\n    confidence: confidence,\n    routing_decision: route\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -14144,
+        3648
+      ],
+      "id": "ef2359a1-3532-49f0-b95d-45a56a877c70",
+      "name": "Confidence Routing Engine"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routing_decision }}",
+                    "rightValue": "AUTO_APPROVE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "03fdbc9c-aa17-4f2e-bdc7-3c63526c4fe7"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "37f1a5b8-4e31-4fc3-9964-3e65541380a3",
+                    "leftValue": "={{ $json.routing_decision }}",
+                    "rightValue": "HUMAN_APPROVAL",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "567a2dba-ee92-48bf-b42d-334f3326d7ec",
+                    "leftValue": "={{ $json.routing_decision }}",
+                    "rightValue": "MANUAL_REVIEW",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -13920,
+        3632
+      ],
+      "id": "60eb7638-e039-457f-84d4-a60230469f87",
+      "name": "Workflow Branching Router"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Form Trigger": {
+      "main": [
+        [
+          {
+            "node": "PDF Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF Extraction": {
+      "main": [
+        [
+          {
+            "node": "Quote Extraction AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Llama 3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Quote Extraction AI",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Procurement Analyst AI",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quote Extraction AI": {
+      "main": [
+        [
+          {
+            "node": "Parse Quote JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Quote JSON": {
+      "main": [
+        [
+          {
+            "node": "Check Quote Parse Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Quote Parse Error": {
+      "main": [
+        [
+          {
+            "node": "Log Diversion Audit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validate Required Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Required Fields": {
+      "main": [
+        [
+          {
+            "node": "Log Quote Received",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Diversion Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Quote Received": {
+      "main": [
+        [
+          {
+            "node": "Supplier DB",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "History DB",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Policy DB",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Budget DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supplier DB": {
+      "main": [
+        [
+          {
+            "node": "Merge DBs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "History DB": {
+      "main": [
+        [
+          {
+            "node": "Merge DBs",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Policy DB": {
+      "main": [
+        [
+          {
+            "node": "Merge DBs",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Budget DB": {
+      "main": [
+        [
+          {
+            "node": "Merge DBs",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Merge DBs": {
+      "main": [
+        [
+          {
+            "node": "Check DB Errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check DB Errors": {
+      "main": [
+        [
+          {
+            "node": "Log Critical DB Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aggregate DB Payloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Critical DB Error": {
+      "main": [
+        [
+          {
+            "node": "Queue Failed DB Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Failed DB Query": {
+      "main": [
+        [
+          {
+            "node": "Slack: DB Crash Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: DB Crash Alert": {
+      "main": [
+        [
+          {
+            "node": "Stop and Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate DB Payloads": {
+      "main": [
+        [
+          {
+            "node": "Rules Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rules Engine": {
+      "main": [
+        [
+          {
+            "node": "Procurement Analyst AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procurement Analyst AI": {
+      "main": [
+        [
+          {
+            "node": "Parse Analyst JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Analyst JSON": {
+      "main": [
+        [
+          {
+            "node": "Check Analyst Parse Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Analyst Parse Error": {
+      "main": [
+        [
+          {
+            "node": "Log Diversion Audit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Analysis Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Analysis Completed": {
+      "main": [
+        [
+          {
+            "node": "Confidence Routing Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confidence Routing Engine": {
+      "main": [
+        [
+          {
+            "node": "Workflow Branching Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Approval Requested": {
+      "main": [
+        [
+          {
+            "node": "Slack Approval Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack Approval Request1": {
+      "main": [
+        [
+          {
+            "node": "Wait For Human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Human": {
+      "main": [
+        [
+          {
+            "node": "Human Decision Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Decision Router": {
+      "main": [
+        [
+          {
+            "node": "Log Human Decision: Approve",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Human Decision: Reject",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Human Decision: Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Human Decision: Approve": {
+      "main": [
+        [
+          {
+            "node": "Create ERP Purchase Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Human Decision: Reject": {
+      "main": [
+        [
+          {
+            "node": "Slack: Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Human Decision: Changes": {
+      "main": [
+        [
+          {
+            "node": "Slack: Changes Requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create ERP Purchase Order": {
+      "main": [
+        [
+          {
+            "node": "Check ERP Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check ERP Success": {
+      "main": [
+        [
+          {
+            "node": "Slack: Approved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log ERP Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log ERP Failure": {
+      "main": [
+        [
+          {
+            "node": "Queue ERP Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue ERP Failure": {
+      "main": [
+        [
+          {
+            "node": "Slack: ERP Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: ERP Error": {
+      "main": [
+        [
+          {
+            "node": "Stop: ERP Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: Approved": {
+      "main": [
+        [
+          {
+            "node": "Log Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: Rejected": {
+      "main": [
+        [
+          {
+            "node": "Log Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: Changes Requested": {
+      "main": [
+        [
+          {
+            "node": "Log Final Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Diversion Audit": {
+      "main": [
+        [
+          {
+            "node": "Insert Manual Review Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Manual Review Queue": {
+      "main": [
+        [
+          {
+            "node": "Slack: Manual Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Branching Router": {
+      "main": [
+        [
+          {
+            "node": "Create ERP Purchase Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Approval Requested",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Diversion Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "7dea627f-7d56-4a80-8dab-39acdb05817c",
+  "meta": {
+    "instanceId": "404c8c90e7174f2d04e7f16c2717cfae2de02087c63b77be70f45b5d1619d0d7"
+  },
+  "nodeGroups": [],
+  "id": "H7GU7OhSC2Vqqouc",
+  "tags": []
+}
